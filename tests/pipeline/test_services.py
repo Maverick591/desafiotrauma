@@ -278,20 +278,11 @@ def test_mentimeter_discovery_uses_named_folder_and_waits_for_all_cards(accessib
     class FakePage:
         def __init__(self) -> None:
             self.urls: list[str] = []
-            self.states = iter([
-                {"links": 3, "loading": True, "scrollHeight": 1000},
-                {"links": 6, "loading": False, "scrollHeight": 2000},
-                {"links": 6, "loading": False, "scrollHeight": 2000},
-                {"links": 6, "loading": False, "scrollHeight": 2000},
-                {"links": 6, "loading": False, "scrollHeight": 2000},
-            ])
+            self.page_index = 0
 
         def goto(self, url: str, **_kwargs) -> None:
             self.urls.append(url)
-            self.states = iter([
-                {"links": 3, "loading": True, "scrollHeight": 1000},
-                *[{"links": 6, "loading": False, "scrollHeight": 2000}] * 4,
-            ])
+            self.page_index = 0
 
         def wait_for_selector(self, _selector: str, **_kwargs) -> None:
             return None
@@ -320,8 +311,15 @@ def test_mentimeter_discovery_uses_named_folder_and_waits_for_all_cards(accessib
                 FakeLink("Desafio Trauma - 22/07/2026", "/app/presentation/p2/edit?source=dashboard"),
             ])
 
-        def evaluate(self, _script: str):
-            return next(self.states)
+        def evaluate(self, _script: str, selector: str):
+            links = self.locator(selector).items
+            start = 0 if self.page_index == 0 else 1
+            end = 1 if self.page_index == 0 else len(links)
+            self.page_index += 1
+            return {
+                "cards": [[link.href, link.text, None, None, link.labelled_title] for link in links[start:end]],
+                "atEnd": start > 0, "loading": False,
+            }
 
         def wait_for_timeout(self, _milliseconds: int) -> None:
             return None
