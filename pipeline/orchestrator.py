@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import replace
@@ -82,6 +83,7 @@ class Pipeline:
             states = self.repository.states()
             refs = [PresentationRef(r.presentation_id, r.title, r.href, states.get(r.presentation_id).complete if r.presentation_id in states else False) for r in refs]
             selected = select_presentations(refs, mode, set(states), presentation_id)
+            print(f"Library: {len(refs)} canonical presentations; {len(selected)} selected.", file=sys.stderr)
             if dry_run: return {"mode": mode, "selected": len(selected), "presentation_ids": [r.presentation_id for r in selected], "dry_run": True}
         self.repository.begin_run(mode)
         try:
@@ -108,6 +110,7 @@ class Pipeline:
                     xlsx_path, deck = cached
                 else:
                     try:
+                        print(f"Fetching official export for {ref.session_date}.", file=sys.stderr)
                         xlsx_path, deck = self.client.fetch(ref, self.workdir / "raw")
                     except UnavailablePresentationResultsError as exc:
                         # Mentimeter omits Export for zero-participant copies and,

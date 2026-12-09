@@ -225,71 +225,46 @@ class MentimeterClient:
     def _collect_library_cards(self, page) -> dict[str, PresentationRef]:
         presentation_selector = 'a[href*="/app/presentation/"][href*="/edit"]'
 
-        # The library uses a nested overflow container and loads cards in batches.
-        # Require three unchanged, non-loading observations before collecting links.
-        scroll_script = """
-        () => {
-          const elements = Array.from(document.querySelectorAll("*"));
-          const container = elements.find((element) => {
-            const style = getComputedStyle(element);
-            return element.scrollHeight > element.clientHeight + 50
-              && (style.overflowY === "auto" || style.overflowY === "scroll");
-          });
-          const links = document.querySelectorAll(
-            'a[href*="/app/presentation/"][href*="/edit"]'
-          ).length;
-          const loading = document.body.innerText.includes("Loading more...");
-          if (container) {
-            container.scrollTo(0, container.scrollHeight);
+        page.wait_for_selector(presentation_selector, state="attached", timeout=30_000)
+        # Virtualized cards disappear as the library scrolls. Read each viewport
+        # before advancing the card list's own scroll container.
+        scan = r"""
+        (selector) => {
+          const anchors = [...document.querySelectorAll(selector)];
+          const cards = anchors.map(a => [
+            a.getAttribute('href'), a.innerText, a.getAttribute('aria-label'), a.title,
+            (a.getAttribute('aria-labelledby') || '').split(/\s+/)
+              .map(id => document.getElementById(id)?.textContent || '').join('\n'),
+          ]);
+          let container = anchors[0]?.parentElement;
+          while (container && !(container.scrollHeight > container.clientHeight &&
+                 /auto|scroll/.test(getComputedStyle(container).overflowY))) {
+            container = container.parentElement;
           }
-          return {
-            links,
-            loading,
-            scrollHeight: container ? container.scrollHeight : document.body.scrollHeight
-          };
+          container ||= document.scrollingElement;
+          const before = container.scrollTop;
+          container.scrollBy(0, Math.max(1, Math.floor(container.clientHeight * 0.85)));
+          return {cards, atEnd: before === container.scrollTop,
+                  loading: document.body.innerText.includes('Loading more...')};
         }
         """
-        previous_signature: tuple[int, int] | None = None
-        stable_observations = 0
-        for _ in range(100):
-            state = page.evaluate(scroll_script)
-            signature = (int(state["links"]), int(state["scrollHeight"]))
-            if signature == previous_signature and not state["loading"]:
-                stable_observations += 1
-            else:
-                stable_observations = 0
-            if stable_observations >= 3:
+        result: dict[str, PresentationRef] = {}
+        stable = 0
+        for _ in range(200):
+            previous = len(result)
+            batch = page.evaluate(scan, presentation_selector)
+            for href, *labels in batch["cards"]:
+                title = title_from_card(*labels)
+                match = re.search(r"/presentation/([^/?]+)", href or "")
+                if title and match:
+                    pid = match.group(1)
+                    result[pid] = PresentationRef(pid, title, f"/app/presentation/{pid}/results?source=dashboard")
+            stable = stable + 1 if batch["atEnd"] and not batch["loading"] and len(result) == previous else 0
+            if stable >= 4:
                 break
-            previous_signature = signature
-            page.wait_for_timeout(350)
+            page.wait_for_timeout(450)
         else:
             raise RuntimeError("Mentimeter presentation list did not finish loading")
-
-        anchors = page.locator(presentation_selector)
-        result: dict[str, PresentationRef] = {}
-        for index in range(anchors.count()):
-            anchor = anchors.nth(index)
-            href = anchor.get_attribute("href") or ""
-            title = title_from_card(
-                anchor.inner_text(),
-                anchor.get_attribute("aria-label"),
-                anchor.get_attribute("title"),
-                # Current cards use an empty overlay link whose accessible name
-                # comes from a sibling title referenced by aria-labelledby.
-                anchor.evaluate(r"""element =>
-                    (element.getAttribute('aria-labelledby') || '').split(/\s+/)
-                      .filter(Boolean)
-                      .map(id => document.getElementById(id)?.textContent || '')
-                      .join('\n')
-                """) if anchor.get_attribute("aria-labelledby") else None,
-            )
-            if not title or not matches_title(title):
-                continue
-            match = re.search(r"/presentation/([^/?]+)", href)
-            if match:
-                presentation_id = match.group(1)
-                results_href = f"/app/presentation/{presentation_id}/results?source=dashboard"
-                result[presentation_id] = PresentationRef(presentation_id, title, results_href)
         return result
 
     def discover(self) -> list[PresentationRef]:
