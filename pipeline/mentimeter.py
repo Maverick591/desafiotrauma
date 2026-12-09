@@ -473,6 +473,13 @@ class MentimeterClient:
                         "Mentimeter results controls unavailable: "
                         + json.dumps(diagnostics, ensure_ascii=True)
                     ) from exc
+        if download_button.is_disabled() and page.get_by_text("No responses yet", exact=True).is_visible():
+            # Insights shows the selected session only. An empty session cannot
+            # establish that earlier sessions of this presentation were empty.
+            raise UnavailablePresentationResultsError(
+                f"Mentimeter export disabled on empty session for {ref.presentation_id}"
+            )
+
         def trigger_xlsx_download():
             # The consent component is injected asynchronously on application
             # routes. Remove it only after the results controls have mounted.
@@ -491,7 +498,10 @@ class MentimeterClient:
             download_button.click()
             # Insights retains the visible XLSX label but not the legacy ID.
             xlsx_menuitem = page.locator("#excel-download-button").or_(
-                page.get_by_text(re.compile(r"^(?:Download\s+)?(?:Spreadsheet|Excel)\s*\(\.?XLSX\)$", re.I))
+                page.get_by_text(re.compile(
+                    r"^(?:Download old format|(?:Download\s+)?(?:Spreadsheet|Excel)\s*\(\.?XLSX\))$",
+                    re.I,
+                ))
             ).first
             xlsx_menuitem.wait_for(state="visible", timeout=15_000)
             with page.expect_event("download", timeout=45_000) as download_info:

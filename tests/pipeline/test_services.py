@@ -380,6 +380,9 @@ def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path,
         def click(self, **options) -> None:
             self.click_options = options
 
+        def is_disabled(self) -> bool:
+            return False
+
         def inner_text(self) -> str:
             return self.text
 
@@ -434,6 +437,8 @@ def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path,
 
         def get_by_text(self, pattern):
             assert pattern.fullmatch("Spreadsheet (XLSX)")
+            assert pattern.fullmatch("Download old format")
+            assert not pattern.fullmatch("Download Excel")
             return self.xlsx_menuitem
 
         def evaluate(self, script: str):
