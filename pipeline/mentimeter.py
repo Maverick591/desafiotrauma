@@ -154,52 +154,40 @@ class MentimeterClient:
             consent.evaluate_all("(elements) => elements.forEach((element) => element.remove())")
 
     def _login(self, page) -> None:
-        page.goto(f"{self.base_url}/login", wait_until="domcontentloaded")
-        self._remove_consent_overlay(page)
-        identifier = page.get_by_test_id("identifier-input")
-        password = page.get_by_test_id("password-input")
-        form_timeout = 15_000
-        identifier.or_(password).first.wait_for(state="visible", timeout=form_timeout)
+        page.goto(f"{self.base_url}/auth/login", wait_until="load")
+        reject = page.get_by_role(
+            "button", name=re.compile(r"^(Reject all|Rejeitar tudo|Recusar tudo)$", re.I)
+        )
+        if reject.is_visible():
+            reject.click()
+        email = page.locator('input[type="email"]:visible, input[data-testid="identifier-input"]:visible').first
+        password = page.locator('input[type="password"]:visible').first
+        email.wait_for(state="visible", timeout=20_000)
         if not self._is_login_origin(page.url):
             raise RuntimeError("Mentimeter login left the expected origin")
-        identifier_first = identifier.is_visible() and not password.is_visible()
-        if identifier_first:
-            # Mentimeter also serves an identifier-first form. Submit the email
-            # step before waiting for the password, independent of UI language.
-            identifier.fill(self.email)
-            identifier.press("Enter")
-            password = page.locator('input[type="password"]')
-            use_password = page.get_by_role(
-                "button", name=re.compile(r"^(Use password|Usar (?:a )?senha)$", re.I),
-                include_hidden=True,
+        email.fill(self.email)
+        if not password.is_visible():
+            email.press("Enter")
+            # The cookie dialog can leave underlying buttons out of the
+            # accessibility tree until dismissed. Match the visible form text.
+            use_password = page.locator("button:visible").filter(
+                has_text=re.compile(r"^(Use password|Usar (?:a )?senha)$", re.I)
             )
-            password.or_(use_password).first.wait_for(state="visible", timeout=form_timeout)
+            password.or_(use_password).first.wait_for(state="visible", timeout=20_000)
             if not self._is_login_origin(page.url):
                 raise RuntimeError("Mentimeter login left the expected origin")
             if not password.is_visible():
-                # This variant offers Google and password as distinct methods.
-                # Reject non-essential cookies if the dialog appeared during
-                # the transition, then select the site's own password option.
-                reject_cookies = page.get_by_role(
-                    "button", name=re.compile(r"^(Reject all|Rejeitar tudo|Recusar tudo)$", re.I),
-                )
-                if reject_cookies.is_visible():
-                    reject_cookies.click()
+                if reject.is_visible():
+                    reject.click()
                 use_password.click()
-            password.wait_for(state="visible", timeout=form_timeout)
-        else:
-            page.get_by_label(re.compile("email", re.I)).fill(self.email)
+            password.wait_for(state="visible", timeout=20_000)
         if not self._is_login_origin(page.url):
             raise RuntimeError("Mentimeter login left the expected origin")
+        # Some login variants remount an empty email input with the password.
+        if email.is_visible() and email.is_editable() and not email.input_value():
+            email.fill(self.email)
         password.fill(self.password)
-        # Cookiebot can mount after the initial DOM load and briefly cover the
-        # submit button. Force is safe here because the target is already the
-        # resolved, enabled login control.
-        submit = page.get_by_test_id("login-btn")
-        if identifier_first and not submit.is_visible():
-            password.press("Enter")
-        else:
-            submit.click(force=True)
+        password.press("Enter")
         page.wait_for_url(
             lambda url: self._is_login_origin(url)
             and urlsplit(url).path.split("/", 2)[1:2] in (["app"], ["dashboard"]),
@@ -473,6 +461,13 @@ class MentimeterClient:
                         "Mentimeter results controls unavailable: "
                         + json.dumps(diagnostics, ensure_ascii=True)
                     ) from exc
+        if download_button.is_disabled() and page.get_by_text("No responses yet", exact=True).is_visible():
+            # Insights shows the selected session only. An empty session cannot
+            # establish that earlier sessions of this presentation were empty.
+            raise UnavailablePresentationResultsError(
+                f"Mentimeter export disabled on empty session for {ref.presentation_id}"
+            )
+
         def trigger_xlsx_download():
             # The consent component is injected asynchronously on application
             # routes. Remove it only after the results controls have mounted.
@@ -491,7 +486,10 @@ class MentimeterClient:
             download_button.click()
             # Insights retains the visible XLSX label but not the legacy ID.
             xlsx_menuitem = page.locator("#excel-download-button").or_(
-                page.get_by_text(re.compile(r"^(?:Download\s+)?(?:Spreadsheet|Excel)\s*\(\.?XLSX\)$", re.I))
+                page.get_by_text(re.compile(
+                    r"^(?:Download old format|(?:Download\s+)?(?:Spreadsheet|Excel)\s*\(\.?XLSX\))$",
+                    re.I,
+                ))
             ).first
             xlsx_menuitem.wait_for(state="visible", timeout=15_000)
             with page.expect_event("download", timeout=45_000) as download_info:

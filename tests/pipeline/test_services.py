@@ -128,6 +128,16 @@ def test_mentimeter_login_handles_both_password_forms(variant) -> None:
             self.visible = visible
             self.on_submit = on_submit
 
+        def filter(self, *, has_text):
+            assert has_text.fullmatch("Use password")
+            return self
+
+        def is_editable(self) -> bool:
+            return True
+
+        def input_value(self):
+            return self.value
+
         def fill(self, value: str) -> None:
             assert self.is_visible(), "login input is not visible on this step"
             self.value = value
@@ -181,7 +191,6 @@ def test_mentimeter_login_handles_both_password_forms(variant) -> None:
             self.submit = FakeLocator(lambda: not identifier_first)
             self.password.on_submit = lambda: self.submit.click()
             self.consent = FakeLocator()
-            self.test_ids: list[str] = []
 
         def goto(self, *_args, **_kwargs) -> None:
             return None
@@ -192,17 +201,12 @@ def test_mentimeter_login_handles_both_password_forms(variant) -> None:
             if variant == "other_origin":
                 self.url = "https://identity.example.invalid/auth"
 
-        def get_by_label(self, pattern):
-            if pattern.search("Show password"):
-                raise AssertionError("password label selector also matches the visibility button")
-            return self.identifier if identifier_first else self.email
-
-        def get_by_test_id(self, test_id: str):
-            self.test_ids.append(test_id)
-            return {"identifier-input": self.identifier, "password-input": self.password, "login-btn": self.submit}[test_id]
-
         def locator(self, selector: str):
-            if selector == 'input[type="password"]':
+            if selector == "button:visible":
+                return self.password_choice
+            if selector.startswith('input[type="email"]:visible'):
+                return self.identifier if identifier_first else self.email
+            if selector == 'input[type="password"]:visible':
                 return self.password
             assert selector == "#cookiebanner, #cookiebanner-container, #cookiebanner-backdrop"
             return self.consent
@@ -232,14 +236,12 @@ def test_mentimeter_login_handles_both_password_forms(variant) -> None:
         return
     client._login(page)
 
-    assert "password-input" in page.test_ids and "login-btn" in page.test_ids
     assert (page.identifier if identifier_first else page.email).value == "admin@example.invalid"
     assert page.after_identifier is identifier_first
     assert page.password_chosen is (variant == "password_choice")
     assert page.password.value == "secret"
-    assert page.consent.removed is True
     assert page.submit.clicked is True
-    assert page.submit.click_options == ({} if identifier_first else {"force": True})
+    assert page.submit.click_options == {}
 
 
 @pytest.mark.parametrize("accessible_labels", [False, True])
@@ -380,6 +382,9 @@ def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path,
         def click(self, **options) -> None:
             self.click_options = options
 
+        def is_disabled(self) -> bool:
+            return False
+
         def inner_text(self) -> str:
             return self.text
 
@@ -434,6 +439,8 @@ def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path,
 
         def get_by_text(self, pattern):
             assert pattern.fullmatch("Spreadsheet (XLSX)")
+            assert pattern.fullmatch("Download old format")
+            assert not pattern.fullmatch("Download Excel")
             return self.xlsx_menuitem
 
         def evaluate(self, script: str):
