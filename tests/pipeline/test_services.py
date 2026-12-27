@@ -347,6 +347,8 @@ def test_mentimeter_discovery_uses_named_folder_and_waits_for_all_cards(accessib
     ("Download", None, True, True), ("Export", "menu", True, True), ("Export", None, False, True),
     ("Export results", "menu", True, True), ("Export results", None, False, True),
     ("Export results", "menu", True, False),
+    ("ExportExport results", "menu", True, False),
+    ("ExportExport results", None, False, True),
 ])
 def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path, label, popup, menu_download, menu_id) -> None:
     from pipeline.mentimeter import MentimeterClient
@@ -387,7 +389,9 @@ def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path,
             return self.text
 
         def get_attribute(self, name):
-            return self.has_popup if name == "aria-haspopup" else None
+            if name == "aria-haspopup":
+                return self.has_popup
+            return "Export results" if name == "aria-label" and self.text == "ExportExport results" else None
 
         def count(self) -> int:
             return 1
@@ -465,7 +469,7 @@ def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path,
             if selector == "#cookiebanner, #cookiebanner-container, #cookiebanner-backdrop":
                 return self.consent
             if selector.startswith("xpath=//button[normalize-space(.)="):
-                assert f"'{label}'" in selector, "current export label is not matched"
+                assert ("@aria-label='Export results'" in selector if label == "ExportExport results" else f"'{label}'" in selector), "current export label is not matched"
                 return self.download_button
             assert selector == "#excel-download-button"
             return self.xlsx_menuitem if menu_id else FakeLocator(exists=False)
@@ -486,7 +490,7 @@ def test_mentimeter_download_uses_results_page_and_xlsx_menuitem(tmp_path: Path,
         ("https://www.mentimeter.com/app/presentation/p1/results?source=dashboard",),
         {"wait_until": "domcontentloaded", "timeout": 45_000},
     )
-    assert any(f"'{label}'" in selector for selector in page.locators)
+    assert any(("@aria-label='Export results'" in selector if label == "ExportExport results" else f"'{label}'" in selector) for selector in page.locators)
     assert page.expanded is True
     assert page.opened_participants is True
     assert page.reload_calls == [

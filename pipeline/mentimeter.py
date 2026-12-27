@@ -320,7 +320,7 @@ class MentimeterClient:
         # "Export results" on the Insights results application.
         # Keep all labels so older presentations and phased UI rollouts work.
         download_button = page.locator(
-            "xpath=//button[normalize-space(.)='Export' or normalize-space(.)='Download' or normalize-space(.)='Export results']"
+            "xpath=//button[normalize-space(.)='Export' or normalize-space(.)='Download' or normalize-space(.)='Export results' or @aria-label='Export results']"
         )
 
         def expand_results_toolbar() -> bool:
@@ -448,7 +448,8 @@ class MentimeterClient:
             # routes. Remove it only after the results controls have mounted.
             self._remove_consent_overlay(page)
             direct_export = (
-                (download_button.inner_text() or "").strip().casefold() in {"export", "export results"}
+                ((download_button.inner_text() or "").strip().casefold() in {"export", "export results"}
+                 or (download_button.get_attribute("aria-label") or "").strip().casefold() == "export results")
                 and download_button.get_attribute("aria-haspopup") != "menu"
             )
             if direct_export:
